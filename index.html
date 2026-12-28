@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>My Weather</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><meta name="theme-color" content="#0b1a44">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b1a44;color:#fff;font-family:system-ui,sans-serif}
+#app{position:fixed;inset:0;max-width:600px;margin:auto;border:3px solid #8a93a6;display:flex;flex-direction:column;overflow:hidden;background:#0b1a44;isolation:isolate}
+#sky{position:absolute;inset:0;z-index:-1;overflow:hidden}
+.sunny{background:linear-gradient(#1c5fb0,#0b1a44)}.cloudy,.rain,.storm,.snow{background:linear-gradient(#3b4764,#0b1a44)}
+.orb{position:absolute;top:30px;right:30px;width:90px;height:90px;border-radius:50%;background:#ffd23f;box-shadow:0 0 60px #ffd23f}.night .orb{background:#dfe6f5;box-shadow:0 0 30px #dfe6f5}
+.cloud{position:absolute;width:170px;height:55px;border-radius:50px;background:#fff3;animation:drift 30s linear infinite alternate}
+.drop{position:absolute;top:-20px;width:2px;height:18px;background:#9fd0ffaa;animation:fall .9s linear infinite}
+.flake{width:7px;height:7px;border-radius:50%;background:#fff;animation-duration:5s}
+.storm{animation:flash 6s infinite}
+@keyframes fall{to{transform:translateY(110vh)}}@keyframes drift{to{transform:translateX(150px)}}@keyframes flash{93%{filter:brightness(2.5)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+main{flex:1;overflow:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px 16px}
+button,input{font:inherit;color:inherit}button{background:none;border:0;cursor:pointer}
+.mag{display:block;margin:0 auto 14px;font-size:30px}
+input[type=search]{width:100%;padding:12px;border-radius:10px;border:1px solid #8a93a6;background:#08122f;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;width:100%;padding:14px;margin-bottom:8px;border:1px solid #8a93a6;border-radius:10px;background:#0006;text-align:left}
+.big{font-size:72px;margin:8px 0}h1{margin:0;font-size:26px}.c{text-align:center}
+nav{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:2px solid #8a93a6;background:#08122f;padding-bottom:env(safe-area-inset-bottom)}
+nav button{padding:10px;font-size:26px}nav small{display:block;font-size:12px}nav button:disabled{opacity:.35}
+#radar{flex:1;display:none;flex-direction:column;min-height:0}#map{flex:1}#ctl{padding:10px;background:#08122f;text-align:center}#time{width:100%}
+</style></head><body><div id="app"><div id="sky"></div>
+<main id="view"></main>
+<div id="radar"><div id="map"></div><div id="ctl"><b id="label" aria-live="polite"></b><input id="time" type="range" aria-label="Radar time"><small>Left of Now: radar. Right of Now: predicted rain (forecast).</small></div></div>
+<nav><button id="heart" aria-label="Favorite this place">♡<small>Favorite</small></button><button id="home">⌂<small>Home</small></button><button id="rbtn">◎<small>Radar</small></button></nav></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=s=>document.querySelector(s), API='https://api.open-meteo.com/v1/forecast';
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const get=async u=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);return r.json()};
+let favs=[{name:'New Orleans, Louisiana',lat:29.95,lon:-90.07}],cur=null,seq=0;
+try{favs=JSON.parse(localStorage.favs)||favs}catch(e){}
+const same=(a,b)=>a.lat===b.lat&&a.lon===b.lon, isFav=()=>cur&&favs.some(f=>same(f,cur));
+const desc=c=>c>=95?['storm','Thunderstorms','⛈️']:(c>=71&&c<=77)||c==85||c==86?['snow','Snow','❄️']:c>=51?['rain','Rain','🌧️']:c>=2?['cloudy',c==2?'Partly cloudy':c==3?'Cloudy':'Fog','☁️']:['sunny','Clear','☀️'];
+function sky(kind,day){const s=$('#sky');s.textContent='';s.className=kind?kind+(day?'':' night'):'';if(!kind)return;
+ if(kind=='sunny'||(kind=='cloudy'))s.append(el('i','','orb'));
+ if(kind!='sunny')for(let i=0;i<4;i++){const c=el('i','','cloud');c.style.cssText=`top:${20+i*90}px;left:${i%2*55-10}%`;s.append(c)}
+ if(['rain','storm','snow'].includes(kind))for(let i=0;i<60;i++){const d=el('i','','drop'+(kind=='snow'?' flake':''));d.style.left=Math.random()*100+'%';d.style.animationDelay=-Math.random()*5+'s';s.append(d)}}
+function nav(){$('#heart').disabled=!cur;$('#heart').firstChild.textContent=isFav()?'♥':'♡'}
+function screen(radar){$('#view').style.display=radar?'none':'';$('#radar').style.display=radar?'flex':'none'}
+function magnifier(v){const b=el('button','🔍','mag');b.setAttribute('aria-label','Search');b.onclick=search;v.append(b)}
+function search(){seq++;cur=null;nav();sky();screen();const v=$('#view');v.textContent='';
+ const i=el('input'),out=el('div');i.type='search';i.placeholder='Search a city or postal code';v.append(i,out);i.focus();let t,n=0;
+ i.oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{const q=i.value.trim(),me=++n;if(q.length<2){out.textContent='';return}
+  try{const d=await get('https://geocoding-api.open-meteo.com/v1/search?count=10&name='+encodeURIComponent(q));if(me!=n)return;out.textContent='';
+   if(!d.results){out.textContent='No places found. Try just the city name.';return}
+   d.results.forEach(r=>{const b=el('button',[r.name,r.admin1,r.country].filter(Boolean).join(', '),'row');b.onclick=()=>show({name:[r.name,r.admin1||r.country].filter(Boolean).join(', '),lat:r.latitude,lon:r.longitude});out.append(b)})}
+  catch(e){out.textContent='Search failed. Check your connection and try again.'}},300)}}
+function home(){const me=++seq;cur=null;nav();sky();screen();const v=$('#view');v.textContent='';magnifier(v);
+ if(!favs.length)v.append(el('p','Search for a place, then tap the heart to save it here.','c'));
+ favs.forEach(f=>{const b=el('button',null,'row'),t=el('b','…');b.append(el('span',f.name),t);b.onclick=()=>show(f);v.append(b);
+  get(`${API}?latitude=${f.lat}&longitude=${f.lon}&current=temperature_2m&temperature_unit=fahrenheit`).then(d=>{if(me==seq)t.textContent=Math.round(d.current.temperature_2m)+'°F'}).catch(()=>t.textContent='—')})}
+async function show(p){const me=++seq;cur=p;nav();sky();screen();const v=$('#view');v.textContent='';magnifier(v);v.append(el('p','Loading…','c'));
+ try{const d=await get(`${API}?latitude=${p.lat}&longitude=${p.lon}&current=temperature_2m,relative_humidity_2m,precipitation_probability,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=auto&forecast_days=7`);
+  if(me!=seq)return;v.lastChild.remove();const c=d.current,w=desc(c.weather_code),pct=x=>x==null?'—':x+'%';sky(w[0],c.is_day);
+  const top=el('div',null,'c');top.append(el('h1',p.name),el('div',Math.round(c.temperature_2m)+'°F','big'),el('p',w[1]),el('p',`Humidity ${pct(c.relative_humidity_2m)}. Chance of rain ${pct(c.precipitation_probability)}.`));v.append(top);
+  const alerts=el('div');v.append(alerts);
+  d.daily.time.forEach((day,i)=>{const r=el('div',null,'row'),x=d.daily;r.append(el('span',new Date(day+'T12:00').toLocaleDateString('en-US',{weekday:'short'})+' '+desc(x.weather_code[i])[2]),el('span','💧 '+pct(x.precipitation_probability_max[i])),el('span',`${Math.round(x.temperature_2m_max[i])}° / ${Math.round(x.temperature_2m_min[i])}°`));v.append(r)});
+  v.append(el('small','Weather data by Open-Meteo.com (CC BY 4.0). US alerts: National Weather Service.'));
+  get(`https://api.weather.gov/alerts/active?point=${p.lat.toFixed(4)},${p.lon.toFixed(4)}`).then(a=>a.features.forEach(f=>alerts.append(el('div','⚠️ '+(f.properties.headline||f.properties.event),'row')))).catch(()=>{});
+ }catch(e){if(me==seq)v.lastChild.textContent='Could not load the weather. Check your connection, then tap the home button.'}}
+let map,layer,rv,fc,grid=[],timer;
+const slider=$('#time');slider.min=-5;slider.max=24;slider.value=0;
+const us=()=>{const c=map.getCenter();return c.lat>24&&c.lat<50&&c.lng>-125&&c.lng<-66};
+function draw(){const h=+slider.value;if(layer)layer.remove();layer=null;const lab=$('#label');
+ if(h<=0){const m=-h*10;lab.textContent=h?m+' minutes ago (radar)':'Now (radar)';
+  if(us())layer=L.tileLayer(`https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913${m?'-m'+String(m).padStart(2,'0')+'m':''}/{z}/{x}/{y}.png`,{opacity:.7,attribution:'Radar: NOAA via Iowa Environmental Mesonet'});
+  else{const f=rv&&rv.radar.past.at(h-1);if(!f){lab.textContent='Radar unavailable';return}layer=L.tileLayer(rv.host+f.path+'/256/{z}/{x}/{y}/2/1_1.png',{opacity:.7,maxNativeZoom:7,attribution:'Radar: RainViewer'})}}
+ else{if(!fc){lab.textContent='Loading forecast…';return}
+  const t=fc[0].hourly.time[h];lab.textContent='Forecast: '+new Date(t*1000).toLocaleString([],{weekday:'short',hour:'numeric'})+' (your time)';
+  layer=L.layerGroup(grid.map((b,i)=>{const mm=fc[i].hourly.precipitation[h];return L.rectangle(b,{stroke:false,fillColor:mm>7?'#d7263d':mm>2.5?'#f4a300':'#16a34a',fillOpacity:mm>=.1?.55:0})}))}
+ layer.addTo(map)}
+async function forecast(){const b=map.getBounds(),n=8,dy=(b.getNorth()-b.getSouth())/n,dx=(b.getEast()-b.getWest())/n,g=[],la=[],lo=[];fc=null;
+ for(let y=0;y<n;y++)for(let x=0;x<n;x++){const s=b.getSouth()+y*dy,w=b.getWest()+x*dx;g.push([[s,w],[s+dy,w+dx]]);la.push(Math.max(-89,Math.min(89,s+dy/2)).toFixed(2));lo.push((((w+dx/2+540)%360)-180).toFixed(2))}
+ try{const d=await get(`${API}?latitude=${la}&longitude=${lo}&hourly=precipitation&forecast_hours=25&timeformat=unixtime`);grid=g;fc=d;draw()}catch(e){$('#label').textContent='Forecast map unavailable. Try again shortly.'}}
+function radar(){seq++;sky();screen(true);const p=cur||favs[0]||{lat:29.95,lon:-90.07};
+ if(!map){map=L.map('map',{minZoom:3,maxZoom:10}).setView([p.lat,p.lon],6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors'}).addTo(map);
+  map.on('moveend',()=>{fc=null;clearTimeout(timer);if(+slider.value>0)timer=setTimeout(forecast,800);draw()});
+  slider.oninput=()=>{if(+slider.value>0&&!fc){clearTimeout(timer);timer=setTimeout(forecast,400)}draw()}}
+ map.invalidateSize();map.setView([p.lat,p.lon],6);slider.value=0;fc=null;draw();
+ get('https://api.rainviewer.com/public/weather-maps.json').then(d=>{rv=d;if(+slider.value<=0)draw()}).catch(()=>{})}
+$('#home').onclick=home;$('#rbtn').onclick=radar;
+$('#heart').onclick=()=>{if(!cur)return;favs=isFav()?favs.filter(f=>!same(f,cur)):[...favs,cur];try{localStorage.favs=JSON.stringify(favs)}catch(e){}nav()};
+home();
+</script></body></html>
